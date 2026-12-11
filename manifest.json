@@ -1,0 +1,75 @@
+{
+  "manifest_version": 3,
+  "name": "editz.fun",
+  "short_name": "editz",
+  "version": "0.9.17",
+  "description": "Records your Terminal, Axiom or GMGN tab and turns your memecoin trades, real or Blanks paper, into ready-to-post highlight edits.",
+  "icons": {
+    "16": "icons/editz-icon-16.png",
+    "32": "icons/editz-icon-32.png",
+    "48": "icons/editz-icon-48.png",
+    "128": "icons/editz-icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "editz.fun",
+    "default_icon": {
+      "16": "icons/editz-icon-16.png",
+      "32": "icons/editz-icon-32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "identity",
+    "offscreen",
+    "scripting",
+    "storage",
+    "tabCapture"
+  ],
+  "host_permissions": [
+    "https://axiom.trade/*",
+    "https://*.axiom.trade/*",
+    "https://trade.padre.gg/*",
+    "https://*.padre.gg/*",
+    "https://gmgn.ai/*",
+    "https://*.gmgn.ai/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://axiom.trade/*",
+        "https://*.axiom.trade/*",
+        "https://trade.padre.gg/*",
+        "https://*.padre.gg/*",
+        "https://gmgn.ai/*",
+        "https://*.gmgn.ai/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "commands": {
+    "mark-buy": {
+      "suggested_key": {
+        "default": "Alt+Shift+B"
+      },
+      "description": "Mark a buy right now"
+    },
+    "mark-sell": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Mark a sell right now"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}
