@@ -1,6 +1,6 @@
 # editz.fun: what the extension can and can't do
 
-This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.21**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
+This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.22**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
 
 It is here to be read, not installed. The video editor and the export code are not published, so this is not a working extension.
 
@@ -10,7 +10,7 @@ It is here to be read, not installed. The video editor and the export code are n
 - **Three sites only.** The page script runs on Terminal (padre.gg), Axiom and GMGN, nowhere else.
 - **Read-only on those sites.** It reads what the page shows (trade notifications, the position box, the token name, your clicks on buy and sell). It never clicks, types or sends a transaction for you.
 - **Your replay buffer stays on your computer.** The rolling recording of your tab is kept in your browser (IndexedDB) and never uploaded.
-- **Your edits on your account, only if you want them there.** The editor saves the edit you are working on in your browser every few seconds. Signed in with "Save my edits, clips and trades on my account" on, it also uploads that edit (the part of the recording it uses, your texts and styles, your music, sounds and PnL card) and the clips you export to a private folder of your account, so you can turn the computer off and pick it up later on editz.fun/account or in the extension. Only your account can read that folder (row level security on the server: [`server/004_cloud.sql`](server/004_cloud.sql)). Switch it off and nothing is uploaded.
+- **Your edits on your account, only if you want them there.** The editor saves the edit you are working on in your browser every few seconds. Signed in with "Save my edits, clips and trades on my account" on, it also uploads that edit (the part of the recording it uses, your texts and styles, your music, sounds and PnL card) and the clips you export to a private folder of your account, so you can turn the computer off and pick it up later on editz.fun/account or in the extension. Only your account can read that folder (row level security on the server). Switch it off and nothing is uploaded.
 - **Your trade log, only if you want it.** With that same switch on (switch in the popup), each detected trade is saved to your account so you can see it on editz.fun/account: coin name and address, buy or sell, amount, market cap at the click, position box values, site, paper or not, time. Never a wallet address. Switch it off and nothing is sent; delete it all from the account page.
 - **One server.** The extension talks to the editz.fun Supabase project only, to sign you in, check your plan and your monthly clip count, save your trade log and your saved edits (see above).
 
@@ -37,7 +37,6 @@ It is here to be read, not installed. The video editor and the export code are n
 | [`lib/cloud.js`](lib/cloud.js) | Every request of the cloud save: save the edit, upload its files and your clips to your own folder, list and download your saved edits. The editor page gets a short-lived sign-in token for it from `background.js` (`cloud:info`), which refuses any web page or content script. |
 | [`lib/account.js`](lib/account.js) | Every request the extension makes to a server: sign-in (email code or Google), session refresh, the plan and clip-count functions, and `saveTrades` (the trade log). |
 
-| [`server/003_trades.sql`](server/003_trades.sql), [`server/004_cloud.sql`](server/004_cloud.sql) | The server rules for the trade log and the saved edits: who can read, write and delete what, file names, size quota. |
 
 Search these files for `fetch(` to see every network request they make.
 
