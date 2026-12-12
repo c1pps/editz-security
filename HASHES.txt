@@ -1,9 +1,14 @@
-editz.fun 0.9.20 - SHA-256 of the published files (identical to the Chrome Web Store package; the store adds an update_url line to manifest.json)
+editz.fun 0.9.21 - SHA-256 of the published files (identical to the Chrome Web Store package; the store adds an update_url line to manifest.json)
 
-8f5a75a592009d3c298c5643e90f0709139e2963c38e456346d4f1ac8d6e749a  manifest.json
+e90040f5317bee60aa6e8473d14b08691e4df313bd79c6e9f1a7b6b2ae62d75c  manifest.json
 95123ce9cd42e36f5581072c305d75f801a5c0e308a45a52019d1ed9dd6d14d8  content.js
-ae010b9f01c06afee28004ef3644fe4d0c44fd06a481cd9777cb4bc7abec9e30  background.js
+365f4af1e7d6d58ba5d4bd6fa885a8c1b9df5a0c8717c00a6fe8d8893fb5e13f  background.js
 b09efb40fbcc43b2e82288436129907375b044671b4d0155bd491bb0620c05b0  offscreen.html
 62c2af4a06b4c7857868f850d02bd18cb54eda36ab70dc3f16ee3aaf384a7fca  offscreen.js
 4e43fd62a3a041aef420aa75de83f65f17a54d15d8ae15adcace04a3f3368c8a  lib/account.js
-81e02d723caa376cb6a84ea6e289688a91f02d98cab60cd5eba990baa4a2a0de  lib/db.js
+f31ca282f5f7204b604c905bd12ecaaf91674636bfd8639548e0f5c109680b3b  lib/db.js
+80103e08f19e9ec2e11bb1e0c045b10c1016b8027e7959d3e78e4648ceeb1082  lib/cloud.js
+
+Server rules (run on the editz.fun Supabase project):
+455ad19617925e18959c9031b06e0d7ea4acdc2d8d096131c48f6cd2da339e10  server/003_trades.sql
+727409eb08ca9b68efd67999428bd91c84e74142ba62cf0f4f7b434f25cd02e5  server/004_cloud.sql
