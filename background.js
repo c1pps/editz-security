@@ -36,7 +36,8 @@ async function start(tabId) {
   const r = await chrome.runtime.sendMessage({ to: 'offscreen', cmd: 'start', streamId, keepMs: KEEP_MS, w, h });
   if (!r?.ok) return { ok: false, error: r?.error || 'Could not start recording' };
   const recInfo = { tabId, since: Date.now(), site: siteOf(tab.url), title: tab.title };
-  layouts = []; await setState({ rec: recInfo, markers: [], layouts: [], coins: [] });
+  try { clearTimeout(syncTimer); await syncTrades(); } catch (e) {}   // the last trades of the previous recording go to the account first
+  layouts = []; await setState({ rec: recInfo, markers: [], layouts: [], coins: [], synced: {} });
   chrome.action.setBadgeText({ text: 'REC' }); chrome.action.setBadgeBackgroundColor({ color: '#EF4444' });
   return { ok: true, rec: recInfo };
 }
@@ -56,14 +57,45 @@ function siteOf(url = '') {
 }
 
 let markerQ = Promise.resolve();
-function addMarker(m) { const p = markerQ.then(() => addMarker1(m)); markerQ = p.catch(() => {}); return p; }
+function addMarker(m) { const p = markerQ.then(() => addMarker1(m)); markerQ = p.catch(() => {}); p.then(() => scheduleSync(), () => {}); return p; }
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+// ---- trade log on the account (editz.fun/account), when signed in and "Save my trades" is on (default).
+// Sent a few seconds after the last change (the notification and the box are merged first), each trade once;
+// a trade corrected later is sent again with the same id and updated, not doubled. Never the video.
+let syncTimer = null;
+function scheduleSync(ms = 4000) { clearTimeout(syncTimer); syncTimer = setTimeout(syncTrades, ms); }
+async function syncTrades() {
+  const { syncOff } = await chrome.storage.local.get('syncOff'); if (syncOff) return;
+  const { markers, synced } = await chrome.storage.session.get({ markers: [], synced: {} });
+  const todo = [];
+  for (const m of markers) {
+    if (!m.id || ((m.src === 'manual' || m.src === 'hotkey') && m.sol == null && m.pct == null)) continue;   // a bare "mark" without an amount is not a trade
+    const row = { cid: m.id, t: m.t, side: m.side, sol: m.sol ?? null, pct: m.pct ?? null, token: m.token || null, mint: m.mint || null, mc: m.mc || null,
+                  site: m.site || null, pos: Array.isArray(m.pos) ? m.pos.slice(0, 5).map(String) : null, paper: !!m.paper, blanks: !!m.blanks, src: m.src || null };
+    const sig = JSON.stringify(row);
+    if (synced[m.id] !== sig) todo.push([m.id, sig, row]);
+  }
+  if (!todo.length) return;
+  const batch = todo.slice(0, 200), v = await acct.saveTrades(batch.map(x => x[2]));
+  if (v && v.ok) {
+    for (const [id, sig] of batch) synced[id] = sig;
+    await chrome.storage.session.set({ synced, syncInfo: { at: Date.now(), ok: true } });
+    if (todo.length > batch.length) scheduleSync(1000);
+  } else if (v && v.signed_in === false) {
+    await chrome.storage.session.set({ syncInfo: { at: Date.now(), ok: false, reason: 'signin' } });   // sent after the next sign-in
+  } else {
+    await chrome.storage.session.set({ syncInfo: { at: Date.now(), ok: false, reason: (v && v.reason) || 'offline' } });
+    scheduleSync(60000);   // no network / server not updated yet: try again in a minute
+  }
+}
 async function addMarker1(m) {
   const { markers, rec } = await state();
   if (!rec) return { ok: false, error: 'Not recording' };
   const t = m.t || Date.now(), fromPos = m.src === 'pos';
   // Blanks: the content script already made exactly one trade per press, checked against Blanks itself. Keep it as it is.
   if (m.blanks && m.src === 'blanks') {
-    markers.push({ side: m.side, t, sol: m.sol ?? null, pct: m.pct ?? null, token: m.token ?? null, mint: m.mint ?? null, mc: m.mc ?? null, src: 'blanks', clicked: true, paper: true, blanks: true, pos: m.pos || null });
+    markers.push({ id: newId(), site: rec.site, side: m.side, t, sol: m.sol ?? null, pct: m.pct ?? null, token: m.token ?? null, mint: m.mint ?? null, mc: m.mc ?? null, src: 'blanks', clicked: true, paper: true, blanks: true, pos: m.pos || null });
     markers.sort((a, b) => a.t - b.t); if (m.layout) await pushLayout(m.layout); await setState({ markers }); return { ok: true };
   }
   // two signals for one trade: the notification (gives the %) and the position change (gives the SOL). merge them.
@@ -77,14 +109,14 @@ async function addMarker1(m) {
     mate.t = Math.min(mate.t, t); mate.clicked = mate.clicked || !!m.clicked;   // the earliest time is the click
     if (fromPos) { if (mate.sol == null) mate.sol = m.sol ?? null; mate.pos = m.pos || mate.pos; }
     else { mate.pct = mate.pct ?? m.pct ?? null; mate.token = mate.token || m.token || null; mate.mint = mate.mint || m.mint || null; if (mate.sol == null) mate.sol = m.sol ?? null; mate.t = Math.min(mate.t, t); mate.src = m.src || 'auto'; mate.paper = mate.paper || !!m.paper; mate.blanks = mate.blanks || !!m.blanks; }
-    if (extra) { mate.sol = toastSol; markers.push({ side: 'buy', t: Math.max(mate.t, t) + 150, sol: +extra.toFixed(6), pct: null, token: mate.token ?? m.token ?? null, mc: null, src: 'pos', paired: true, clicked: true, paper: mate.paper || !!m.paper, blanks: mate.blanks || !!m.blanks, pos: m.pos || mate.pos || null }); markers.sort((a, b) => a.t - b.t); }
+    if (extra) { mate.sol = toastSol; markers.push({ id: newId(), site: rec.site, side: 'buy', t: Math.max(mate.t, t) + 150, sol: +extra.toFixed(6), pct: null, token: mate.token ?? m.token ?? null, mc: null, src: 'pos', paired: true, clicked: true, paper: mate.paper || !!m.paper, blanks: mate.blanks || !!m.blanks, pos: m.pos || mate.pos || null }); markers.sort((a, b) => a.t - b.t); }
     await setState({ markers }); return { ok: true, merged: true };
   }
   // same signal twice in a row (the notification re-rendered)
   // (box changes are deltas, so two of them are always two trades; only notifications can repeat)
   // two signals dated to two different clicks are two trades, even with the same amount
   if (!fromPos && markers.some(x => x.side === m.side && Math.abs(x.t - t) < 700 && (x.src === 'pos') === fromPos && (x.sol ?? x.pct) === (m.sol ?? m.pct) && !(m.clicked && x.clicked && x.t !== t))) return { ok: true, dup: true };
-  markers.push({ side: m.side, t, sol: m.sol ?? null, pct: m.pct ?? null, token: m.token ?? null, mint: m.mint ?? null, mc: m.mc ?? null, src: m.src || 'auto', clicked: !!m.clicked, paper: !!m.paper, blanks: !!m.blanks, pos: m.pos || null });
+  markers.push({ id: newId(), site: rec.site, side: m.side, t, sol: m.sol ?? null, pct: m.pct ?? null, token: m.token ?? null, mint: m.mint ?? null, mc: m.mc ?? null, src: m.src || 'auto', clicked: !!m.clicked, paper: !!m.paper, blanks: !!m.blanks, pos: m.pos || null });
   if (m.layout) await pushLayout(m.layout);
   await setState({ markers });
   chrome.action.setBadgeText({ text: m.side === 'buy' ? 'BUY' : 'SELL' });
@@ -128,13 +160,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       // account (editz.fun): sign in, plan, clip counting
       case 'acct:plan': { const v = await acct.plan(!!msg.fresh); if (v && v.signed_in && !v.pro && !v.free_style) { const l = await acct.localFreeStyle(); if (l) return { ...v, free_style: l }; } return v; }
-      case 'acct:google': try { const a = await acct.signInGoogle(); return { ok: true, email: a.email, plan: await acct.plan(true) }; } catch (e) { return { ok: false, error: String(e.message || e) }; }
+      case 'acct:google': try { const a = await acct.signInGoogle(); scheduleSync(500); return { ok: true, email: a.email, plan: await acct.plan(true) }; } catch (e) { return { ok: false, error: String(e.message || e) }; }
       case 'acct:send': try { await acct.sendCode(msg.email); return { ok: true }; } catch (e) { return { ok: false, error: String(e.message || e) }; }
-      case 'acct:verify': try { const a = await acct.verifyCode(msg.email, msg.code); return { ok: true, email: a.email, plan: await acct.plan(true) }; } catch (e) { return { ok: false, error: String(e.message || e) }; }
+      case 'acct:verify': try { const a = await acct.verifyCode(msg.email, msg.code); scheduleSync(500); return { ok: true, email: a.email, plan: await acct.plan(true) }; } catch (e) { return { ok: false, error: String(e.message || e) }; }
       case 'acct:signout': await acct.signOut(); return { ok: true };
       case 'acct:useClip': return acct.useClip(msg.style);
       case 'acct:chooseStyle': return acct.chooseStyle(msg.style);
       case 'acct:upgrade': await chrome.tabs.create({ url: acct.SITE + '/account/?upgrade=1' }); return { ok: true };
+      case 'sync:set': await chrome.storage.local.set({ syncOff: !msg.on }); if (msg.on) scheduleSync(300); return { ok: true };
+      case 'sync:info': { const { syncOff } = await chrome.storage.local.get('syncOff'); const { syncInfo = null, synced = {} } = await chrome.storage.session.get({ syncInfo: null, synced: {} }); return { on: !syncOff, info: syncInfo, n: Object.keys(synced).length }; }
       case 'clearMarkers': await setState({ markers: [] }); return { ok: true };
       case 'openEditor': {
         // save the segment being recorded right now, otherwise the last seconds (your sell) aren't on disk yet

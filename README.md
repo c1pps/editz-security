@@ -1,6 +1,6 @@
 # editz.fun: what the extension can and can't do
 
-This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.19**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
+This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.20**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
 
 It is here to be read, not installed. The video editor and the export code are not published, so this is not a working extension.
 
@@ -10,7 +10,8 @@ It is here to be read, not installed. The video editor and the export code are n
 - **Three sites only.** The page script runs on Terminal (padre.gg), Axiom and GMGN, nowhere else.
 - **Read-only on those sites.** It reads what the page shows (trade notifications, the position box, the token name, your clicks on buy and sell). It never clicks, types or sends a transaction for you.
 - **Your videos stay on your computer.** The recording is kept in your browser (IndexedDB) and exported to your own disk. It is never uploaded.
-- **One server.** The extension talks to the editz.fun Supabase project only, to sign you in and to check your plan and your monthly clip count.
+- **Your trade log, only if you want it.** Signed in with "Save my trades on my account" on (switch in the popup), each detected trade is saved to your account so you can see it on editz.fun/account: coin name and address, buy or sell, amount, market cap at the click, position box values, site, paper or not, time. Never the video, never a wallet address. Switch it off and nothing is sent; delete it all from the account page.
+- **One server.** The extension talks to the editz.fun Supabase project only, to sign you in, check your plan and your monthly clip count, and save your trade log (see above).
 
 ## Permissions
 
@@ -29,10 +30,10 @@ It is here to be read, not installed. The video editor and the export code are n
 |---|---|
 | [`manifest.json`](manifest.json) | The permissions above and the three sites where `content.js` runs. |
 | [`content.js`](content.js) | Reads the trading page: buy and sell clicks, confirmation toasts, the position box, the token name and address. It also downloads the coin picture already shown on the page, to use it in your edit. |
-| [`background.js`](background.js) | Starts and stops the recording, keeps the list of trades, passes account requests to `lib/account.js`. |
+| [`background.js`](background.js) | Starts and stops the recording, keeps the list of trades, passes account requests to `lib/account.js`, and sends the trade log (`syncTrades`) when you are signed in and the switch is on. |
 | [`offscreen.html`](offscreen.html), [`offscreen.js`](offscreen.js) | Record the tab and keep the last minutes in your browser. |
 | [`lib/db.js`](lib/db.js) | The local storage (IndexedDB) of the recording. |
-| [`lib/account.js`](lib/account.js) | Every request the extension makes to a server: sign-in (email code or Google), session refresh, and the plan and clip-count functions. |
+| [`lib/account.js`](lib/account.js) | Every request the extension makes to a server: sign-in (email code or Google), session refresh, the plan and clip-count functions, and `saveTrades` (the trade log). |
 
 Search these files for `fetch(` to see every network request they make.
 
