@@ -100,7 +100,8 @@ async function addMarker1(m) {
   }
   // two signals for one trade: the notification (gives the %) and the position change (gives the SOL). merge them.
   // the closest one in time (with 3 quick sells, the first notification must meet the first box change)
-  const mate = markers.filter(x => x.side === m.side && !x.paired && Math.abs(x.t - t) < 2500 && (x.src === 'pos') !== fromPos).sort((p, q) => Math.abs(p.t - t) - Math.abs(q.t - t))[0];
+  // never across a Blanks paper trade and a real one (Blanks installed while you trade for real: two different positions)
+  const mate = markers.filter(x => x.side === m.side && !x.paired && x.src !== 'blanks' && !!x.paper === !!m.paper && Math.abs(x.t - t) < 2500 && (x.src === 'pos') !== fromPos).sort((p, q) => Math.abs(p.t - t) - Math.abs(q.t - t))[0];
   if (mate) {
     // two quick buys can show up as one notification + one bigger box change (both buys at once): split it back into two
     const toastSol = fromPos ? mate.sol : m.sol, boxSol = fromPos ? m.sol : mate.sol;
@@ -115,7 +116,7 @@ async function addMarker1(m) {
   // same signal twice in a row (the notification re-rendered)
   // (box changes are deltas, so two of them are always two trades; only notifications can repeat)
   // two signals dated to two different clicks are two trades, even with the same amount
-  if (!fromPos && markers.some(x => x.side === m.side && Math.abs(x.t - t) < 700 && (x.src === 'pos') === fromPos && (x.sol ?? x.pct) === (m.sol ?? m.pct) && !(m.clicked && x.clicked && x.t !== t))) return { ok: true, dup: true };
+  if (!fromPos && markers.some(x => x.side === m.side && x.src !== 'blanks' && !!x.paper === !!m.paper && Math.abs(x.t - t) < 700 && (x.src === 'pos') === fromPos && (x.sol ?? x.pct) === (m.sol ?? m.pct) && !(m.clicked && x.clicked && x.t !== t))) return { ok: true, dup: true };
   markers.push({ id: newId(), site: rec.site, side: m.side, t, sol: m.sol ?? null, pct: m.pct ?? null, token: m.token ?? null, mint: m.mint ?? null, mc: m.mc ?? null, src: m.src || 'auto', clicked: !!m.clicked, paper: !!m.paper, blanks: !!m.blanks, pos: m.pos || null });
   if (m.layout) await pushLayout(m.layout);
   await setState({ markers });

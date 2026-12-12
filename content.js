@@ -11,6 +11,9 @@
   try { chrome.runtime.onMessage.addListener((msg, _s, reply) => { if (msg && msg.cmd === 'ping') { checkBlanks(); reply({ ok: true, blanks: blanksOn, box: !!(lastL && lastL.pos), site: location.host }); } }); } catch (e) {}
   let lastL = null;
   let pending = null; // last Buy/Sell button click {side, sol, pct, t, paper}
+  // real trades and Blanks paper trades live side by side on the same page: Blanks being installed must never hide a real trade.
+  // boxPref = the panel you used last ('site' = the site's own buttons, 'blanks' = Blanks chips): its box goes in the edit
+  let boxPref = null;
 
   const num = (s) => { if (s == null) return null; const n = parseFloat(String(s).replace(/,/g, '')); return isFinite(n) ? n : null; };
   const solIn = (txt) => { const m = txt.match(/([\d.,]+)\s*(?:SOL|◎)/i) || txt.match(/\bSOL\s*([\d.,]+)/i); return m ? num(m[1]) : null; };
@@ -50,10 +53,11 @@
     if (!alive()) return;
     const t = extra.t || Date.now(); delete extra.t;
     // the coin now (not in a second: you may have switched coin by then)
-    const token0 = extra.token || tokenName(), mint = extra.mint || coinKey(), nameFn = extra.nameFn; delete extra.token; delete extra.mint; delete extra.nameFn;
+    const token0 = extra.token || tokenName(), mint = extra.mint || coinKey(), nameFn = extra.nameFn, site = !!extra.site; delete extra.token; delete extra.mint; delete extra.nameFn; delete extra.site;
     // wait a beat so the position box shows the new numbers, then send the trade with a snapshot of it
     setTimeout(() => {
       const L = layout();
+      if (site && L.siteBox) L.pos = L.siteBox;   // a real trade: the site's own box, not the Blanks footer
       const token = (nameFn && nameFn()) || token0;
       try { chrome.runtime.sendMessage({ cmd: 'trade', trade: { side, t, token, mint, ...extra, pos: L.pos ? L.pos.vals : null, layout: L } }); } catch (e) {}
     }, 900);
@@ -120,7 +124,7 @@
     let side = 'sell', val = null;
     if (chip) { side = chip.classList.contains('buy') ? 'buy' : 'sell'; val = parseFloat((chip.textContent || '').replace(/[^\d.]/g, '')); if (!isFinite(val) || val <= 0) return true; }
     const k = { side, sol: side === 'buy' ? val : null, pct: side === 'sell' ? val : null, t: now, el, clicked: how === 'click', mint: coinKey(), tok: tokenName() };
-    BL.q.push(k); adopt(k); blanksTick(); return true;
+    BL.q.push(k); boxPref = 'blanks'; adopt(k); blanksTick(); return true;
   }
   // Blanks can confirm a trade before we see its click (the press was hidden from us): keep what nobody claimed for 600 ms,
   // and give it to the press that shows up right after, dated just before that confirmation
@@ -270,11 +274,11 @@
       if (rw && rf) { const bf = sr === blanksRoot() ? blanksFoot() : null; const cells = ['.bxin', '.bxout', '.bxrest', '.bxpnl'].map(c => { const e = f.querySelector(c); const r = e && e.getBoundingClientRect(); return r && r.width ? R(r) : null; });
         out.pos = { kind: 'blanks', rect: R(rf), cells: cells.every(Boolean) ? cells : null, vals: bf ? bf.vals : numsIn(spacedText(f)), labels: ['Invested', 'Sold', 'Holding', 'PnL'] }; break; }
     }
-    // 2) the site's own position box (Axiom: Bought Sold Holding PnL · Terminal: Invested Sold Remaining Total PNL)
-    if (!out.pos) {
-      const b = labelBox(document, /^(bought|invested|sold|holding|remaining|pnl|total pnl|u\. pnl)$/i, 3);
-      if (b) out.pos = { kind: 'site', rect: R(b.r), vals: numsIn(spacedText(b.el).replace(/bought|invested|sold|holding|remaining|total|pnl/gi, ' ')) };
-    }
+    // 2) the site's own position box (Axiom: Bought Sold Holding PnL · Terminal: Invested Sold Remaining T. PNL), read even when
+    //    Blanks is there: real trades show up in it, and Blanks' footer must not hide it
+    { const b = labelBox(document, /^(bought|invested|sold|holding|remaining|pnl|total pnl|t\. ?pnl|u\. pnl)$/i, 3);
+      if (b) out.siteBox = { kind: 'site', rect: R(b.r), vals: numsIn(spacedText(b.el).replace(/bought|invested|sold|holding|remaining|total|t\. ?pnl|pnl/gi, ' ')) }; }
+    if (out.siteBox && (!out.pos || boxPref === 'site')) out.pos = out.siteBox;
     // token header (name, price, MC, liquidity…) for the story card
     const h = labelBox(document, /^(liquidity|supply|price|mc|market cap|holders|b\. curve)$/i, 2);
     if (h) { let el = h.el; for (let i = 0; i < 3 && el.parentElement; i++) { const r = el.parentElement.getBoundingClientRect(); if (r.height < 110 && r.width < innerWidth * 0.9) el = el.parentElement; else break; } out.head = R(vis(el) || h.r);
@@ -317,33 +321,44 @@
   // (the box blinking to 0, or showing the other source for a moment, then coming back, is not a buy).
   const posState = new Map();
   function watchPosition(L) {
-    if (blanksRoot()) return;   // Blanks: the Blanks engine reads its footer itself
-    if (!L.pos || !L.pos.vals || L.pos.vals.length < 2) return;
-    const key = location.pathname + '|' + (L.pos.kind || 'site');
-    const inv = parseFloat(String(L.pos.vals[0]).replace(/,/g, '')), sold = parseFloat(String(L.pos.vals[1]).replace(/,/g, ''));
+    // with Blanks on the page, Blanks' own engine reads its footer: here we follow the site's own box (your REAL trades)
+    const P = blanksRoot() ? L.siteBox : L.pos;
+    if (!P || !P.vals || P.vals.length < 2) return;
+    const real = P.kind === 'site', paper = P.kind === 'blanks', MAXC = real ? 12000 : 6000;   // a real trade can take several seconds to land
+    const key = location.pathname + '|' + (P.kind || 'site');
+    const inv = parseFloat(String(P.vals[0]).replace(/,/g, '')), sold = parseFloat(String(P.vals[1]).replace(/,/g, ''));
     if (!isFinite(inv) || !isFinite(sold)) return;
+    const hold0 = parseFloat(String(P.vals[2] ?? '').replace(/,/g, ''));
     let st = posState.get(key);
-    if (!st) { posState.set(key, { inv, sold, hiInv: inv, hiSold: sold, hold: parseFloat(String(L.pos.vals[2] ?? '').replace(/,/g, '')) }); return; }      // first look at this box: what it shows is already there
+    if (!st) {
+      // first look at this box: what it shows was already there, unless you just clicked a buy (the box appeared with your trade)
+      const fresh = inv > 0 && sold < 1e-9 && clicks.some(k => k.side === 'buy' && !k.used && Date.now() - k.t < MAXC);
+      st = fresh ? { inv: 0, sold: 0, hiInv: 0, hiSold: 0, hold: 0 } : { inv, sold, hiInv: inv, hiSold: sold, hold: hold0 };
+      posState.set(key, st); if (!fresh) return;
+    }
     if (inv < 1e-9 && sold < 1e-9) { st.inv = st.sold = st.hiInv = st.hiSold = 0; return; }  // position cleared (or box empty): start again from 0
+    // a new position after a full sell: the box starts again (Invested = the new buy, Sold back to 0)
+    if (real && sold < st.sold - 1e-6 && sold < 1e-9 && inv > 0) { st.hiInv = 0; st.hiSold = 0; }
     const dInv = inv > st.hiInv + 1e-6 ? inv - st.hiInv : 0, dSold = sold > st.hiSold + 1e-6 ? sold - st.hiSold : 0;
-    st.prevHold = st.hold; st.hold = parseFloat(String(L.pos.vals[2] ?? '').replace(/,/g, ''));
+    st.prevHold = st.hold; st.hold = hold0;
     st.inv = inv; st.sold = sold; st.hiInv = Math.max(st.hiInv, inv); st.hiSold = Math.max(st.hiSold, sold);
     if (dInv > 0 && dSold > 0) return;   // both moved at once: the box was recalculated (position switched)
+    const base = { src: 'pos', paper, blanks: false, site: real };
     let multi = false;
     // several quick-buy clicks for one box change (it updated once for all of them): one buy per click, at each click's time
     if (dInv > 0) {
-      const ks = clicks.filter(k => k.side === 'buy' && !k.used && k.sol && Date.now() - k.t < 6000);
+      const ks = clicks.filter(k => k.side === 'buy' && !k.used && k.sol && Date.now() - k.t < MAXC);
       const sum = ks.reduce((a, k) => a + k.sol, 0);
       if (ks.length > 1 && Math.abs(sum - dInv) <= Math.max(0.002, dInv * 0.08)) {
-        checkBlanks(); for (const k of ks) { k.used = true; send('buy', { sol: k.sol, src: 'pos', clicked: true, paper: blanksOn || L.pos.kind === 'blanks', blanks: blanksOn, t: k.t }); }
+        checkBlanks(); for (const k of ks) { k.used = true; send('buy', { ...base, sol: k.sol, clicked: true, t: k.t }); }
         multi = true;
       }
     }
     // the box updates a moment after the trade: date it to the click that made it, when there is one
-    if (dInv > 0 && !multi) { checkBlanks(); const k = takeClick('buy'); send('buy', { sol: +dInv.toFixed(6), src: 'pos', clicked: !!k, paper: blanksOn || L.pos.kind === 'blanks', blanks: blanksOn, t: k ? k.t : undefined }); }
+    if (dInv > 0 && !multi) { checkBlanks(); const k = takeClick('buy', MAXC); send('buy', { ...base, sol: +dInv.toFixed(6), clicked: !!k, t: k ? k.t : undefined }); }
     // several sell clicks for one box change: one sell per click, the SOL split by their % (each % is of what was left)
     if (dSold > 0) {
-      const all = clicks.filter(k => k.side === 'sell' && !k.used && Date.now() - k.t < 6000);
+      const all = clicks.filter(k => k.side === 'sell' && !k.used && Date.now() - k.t < MAXC);
       // how many of those clicks does this change explain? compare with what each % of the holding was worth
       let ks = all;
       if (all.length > 1 && st.prevHold > 0) {
@@ -353,11 +368,11 @@
       }
       if (ks.length > 1 && ks.every(k => k.pct > 0)) {
         let left = 1; const parts = ks.map(k => { const f = left * Math.min(100, k.pct) / 100; left -= f; return f; }); const tot = parts.reduce((a, b) => a + b, 0) || 1;
-        checkBlanks(); ks.forEach((k, i) => { k.used = true; send('sell', { sol: +(dSold * parts[i] / tot).toFixed(6), pct: k.pct, src: 'pos', clicked: true, paper: blanksOn || L.pos.kind === 'blanks', blanks: blanksOn, t: k.t }); });
+        checkBlanks(); ks.forEach((k, i) => { k.used = true; send('sell', { ...base, sol: +(dSold * parts[i] / tot).toFixed(6), pct: k.pct, clicked: true, t: k.t }); });
         return;
       }
     }
-    if (dSold > 0) { checkBlanks(); const k = takeClick('sell'); send('sell', { sol: +dSold.toFixed(6), pct: k ? k.pct : null, src: 'pos', clicked: !!k, paper: blanksOn || L.pos.kind === 'blanks', blanks: blanksOn, t: k ? k.t : undefined }); }
+    if (dSold > 0) { checkBlanks(); const k = takeClick('sell', MAXC); send('sell', { ...base, sol: +dSold.toFixed(6), pct: k ? k.pct : null, clicked: !!k, t: k ? k.t : undefined }); }
   }
   function reportLayout() {
     if (window.top !== window || !alive()) return;
@@ -378,22 +393,35 @@
 
   // (1) clicks on buy / sell buttons. composedPath() sees through shadow DOM, e.target does not.
   const clickSeen = new WeakSet();
+  // a quick-amount button of the SITE ("0.3" buy, "25%" sell). Read on the press too: the site can trade on the press
+  // and replace the label with a spinner before the click arrives
+  function siteQuick(path, how) {
+    const b = path.find(el => el instanceof Element && (el.tagName === 'BUTTON' || el.getAttribute?.('role') === 'button'));
+    if (!b) return false;
+    const txt = (b.innerText || b.textContent || '').trim().slice(0, 80);
+    const qb = txt.match(/^(\d*\.?\d+)\s*(sol)?$/i), qs = txt.match(/^(\d{1,3})\s*%$/);
+    const now = Date.now();
+    if (how === 'click') { const k = clicks.find(k => k.el === b && k.down && !k.clickSeen && now - k.t < 1500); if (k) { k.clickSeen = true; return true; } }
+    if (!txt) return false;
+    // a % button counts as a sell preset when it sits in a row of % buttons (10% 25% 50% 100%, or 1% 3% 5% 10%),
+    // so a lone slippage "1%" toggle is not taken for a sell
+    const pctRow = qs && b.parentElement && [...b.parentElement.querySelectorAll('button, [role="button"]')].filter(x => /^\s*\d{1,3}\s*%\s*$/.test(x.innerText || x.textContent || '')).length >= 3;
+    if (!(qb || (qs && (+qs[1] >= 5 || pctRow)))) return false;
+    clicks.push({ side: qb ? 'buy' : 'sell', sol: qb ? +qb[1] : null, pct: qs ? +qs[1] : null, t: now, el: b, down: how === 'down' }); if (clicks.length > 20) clicks.shift();
+    boxPref = 'site'; return true;
+  }
   function onClick(e) {
     // we listen on the page AND on shadow roots (Blanks): the same click reaches us twice, count it once
     if (clickSeen.has(e)) return; clickSeen.add(e);
     if (blanksPress(e.composedPath ? e.composedPath() : [e.target], 'click')) return;   // Blanks chip: handled by the Blanks engine
     const path = e.composedPath ? e.composedPath() : [e.target];
+    // quick-amount buttons of the site (Terminal presets): "0.1" = buy that much, "25%" = sell that share
+    if (siteQuick(path, 'click')) return;
     const b = path.find(el => el instanceof Element && (el.tagName === 'BUTTON' || el.getAttribute?.('role') === 'button'));
     if (!b) return;
     const txt = (b.innerText || b.textContent || '').trim().slice(0, 80);
     if (!txt) return;
     if (/^(buy|sell)$/i.test(txt)) return;      // Buy / Sell tab switches, not a trade
-    // quick-amount buttons (Terminal / Blanks presets): "0.1" = buy that much, "25%" = sell that share
-    const qb = txt.match(/^(\d*\.?\d+)\s*(sol)?$/i), qs = txt.match(/^(\d{1,3})\s*%$/);
-    // a % button counts as a sell preset when it sits in a row of % buttons (10% 25% 50% 100%, or 1% 3% 5% 10%),
-    // so a lone slippage "1%" toggle is not taken for a sell
-    const pctRow = qs && b.parentElement && [...b.parentElement.querySelectorAll('button, [role="button"]')].filter(x => /^\s*\d{1,3}\s*%\s*$/.test(x.innerText || x.textContent || '')).length >= 3;
-    if (qb || (qs && (+qs[1] >= 5 || pctRow))) { clicks.push({ side: qb ? 'buy' : 'sell', sol: qb ? +qb[1] : null, pct: qs ? +qs[1] : null, t: Date.now() }); if (clicks.length > 20) clicks.shift(); }
     let side = null;
     if (/^(quick\s*|paper\s*|instant\s*)?buy\b/i.test(txt) || /\bbuy\s+\$?[A-Z0-9]/i.test(txt) || /^ape\b/i.test(txt)) side = 'buy';
     else if (/^(quick\s*|paper\s*|instant\s*)?sell\b/i.test(txt) || /\bsell\s+\d/i.test(txt) || /^(dump|close)\b/i.test(txt)) side = 'sell';
@@ -417,7 +445,9 @@
 
   function inspect(node) {
     if (!(node instanceof HTMLElement)) return;
-    if (blanksRoot()) { if (node.getRootNode() === blanksRoot()) blanksTick(); return; }   // paper trading with Blanks: trades come from its chips only
+    const br = blanksRoot();
+    if (br && node.getRootNode() === br) { blanksTick(); return; }   // Blanks' own notification: its engine handles it (paper trades come from its chips only)
+    // anything else is the SITE's notification: a real trade, even with Blanks installed
     const raw = node.textContent || '';
     if (raw.length > 400 || !OK.test(raw)) return;                       // cheap check first (no layout)
     if (node.closest('button, [role="button"], input, label')) return;  // a button label is not a fill
@@ -437,9 +467,10 @@
       checkBlanks();
       // dated to its click, WITHOUT using it up: the position box change of the same trade needs that click too
       // (taking it here made the box grab the next trade's click: late texts, swapped amounts on quick trades)
-      const k = toastClick(bb ? 'buy' : 'sell', 6000);
-      if (bb) send('buy', { sol: num(bb[2]), token: bb[1].toUpperCase(), paper: blanksOn, blanks: blanksOn, t: k ? k.t : undefined, clicked: !!k });
-      else send('sell', { pct: num(bs[1]), token: bs[2].toUpperCase(), sol: null, paper: blanksOn, blanks: blanksOn, t: k ? k.t : undefined, clicked: !!k });
+      const k = toastClick(bb ? 'buy' : 'sell', 12000);
+      const pp = PAPER.test(t) || (node.getRootNode() instanceof ShadowRoot && paperContext([node.getRootNode()]));
+      if (bb) send('buy', { sol: num(bb[2]), token: bb[1].toUpperCase(), paper: pp, blanks: false, site: !pp, t: k ? k.t : undefined, clicked: !!k });
+      else send('sell', { pct: num(bs[1]), token: bs[2].toUpperCase(), sol: null, paper: pp, blanks: false, site: !pp, t: k ? k.t : undefined, clicked: !!k });
       pending = null; return;
     }
     let side = /\bsold\b|\bsell/i.test(t) ? 'sell' : /\bbought\b|\bbuy|\baped\b/i.test(t) ? 'buy' : null;
@@ -451,10 +482,10 @@
     if (!side) return;
     const root = node.getRootNode();
     checkBlanks();
-    const paper = blanksOn || PAPER.test(t) || !!fresh?.paper || (root instanceof ShadowRoot && paperContext([root]));
+    const paper = PAPER.test(t) || !!fresh?.paper || (root instanceof ShadowRoot && paperContext([root]));
     // dated to the click that made it (the notification shows up a moment later)
-    const kc = toastClick(side);
-    send(side, { sol: solIn(t) ?? fresh?.sol ?? null, pct: side === 'sell' ? (pctIn(t) ?? fresh?.pct ?? kc?.pct ?? null) : null, mc: mcIn(t), paper, blanks: blanksOn, t: kc ? kc.t : (fresh && Date.now() - fresh.t < 4000 ? fresh.t : undefined), clicked: !!kc });
+    const kc = toastClick(side, 12000);
+    send(side, { sol: solIn(t) ?? fresh?.sol ?? null, pct: side === 'sell' ? (pctIn(t) ?? fresh?.pct ?? kc?.pct ?? null) : null, mc: mcIn(t), paper, blanks: false, site: !paper, t: kc ? kc.t : (fresh && Date.now() - fresh.t < 4000 ? fresh.t : undefined), clicked: !!kc });
     if (fresh && fresh.side === side) pending = null;
   }
 
@@ -495,7 +526,11 @@
   }, true);
   window.addEventListener('keyup', (e) => { if (e.code === 'Space') space = false; }, true);
   window.addEventListener('keydown', (e) => { const tag = (e.target && e.target.tagName) || ''; if (!/INPUT|TEXTAREA/.test(tag) && !e.repeat) BL.key = Date.now(); }, true);
-  window.addEventListener('pointerdown', (e) => { const h = document.getElementById('papr-host'); if (!h || !e.composedPath().includes(h)) return; BL.ptr = Date.now(); if (e.button === 0 && e.isTrusted) blanksPress(e.composedPath(), 'down'); }, true);
+  window.addEventListener('pointerdown', (e) => {
+    const h = document.getElementById('papr-host'), path = e.composedPath();
+    if (h && path.includes(h)) { BL.ptr = Date.now(); if (e.button === 0 && e.isTrusted) blanksPress(path, 'down'); return; }
+    if (e.button === 0 && e.isTrusted) siteQuick(path, 'down');   // the site's own quick buttons: a real trade may start on the press
+  }, true);
   window.addEventListener('click', onClick, true);   // window capture runs before page and extension handlers
 
   const boot = () => { checkBlanks(); watch(document); findShadows(document.documentElement); setInterval(checkBlanks, 5000); setInterval(reportLayout, 400); };
