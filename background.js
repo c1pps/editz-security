@@ -167,6 +167,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'acct:useClip': return acct.useClip(msg.style);
       case 'acct:chooseStyle': return acct.chooseStyle(msg.style);
       case 'acct:upgrade': await chrome.tabs.create({ url: acct.SITE + '/account/?upgrade=1' }); return { ok: true };
+      // cloud save of the edits: the editor page (never a web page or a content script) gets a short-lived session token
+      case 'cloud:info': {
+        if (!sender.url || !sender.url.startsWith(chrome.runtime.getURL(''))) return { on: false, reason: 'origin' };
+        const { syncOff } = await chrome.storage.local.get('syncOff'); if (syncOff) return { on: false, reason: 'off' };
+        const a = await acct.session(); if (!a) return { on: false, reason: 'signin' };
+        return { on: true, url: acct.SUPA, key: acct.KEY, token: a.access_token };
+      }
       case 'sync:set': await chrome.storage.local.set({ syncOff: !msg.on }); if (msg.on) scheduleSync(300); return { ok: true };
       case 'sync:info': { const { syncOff } = await chrome.storage.local.get('syncOff'); const { syncInfo = null, synced = {} } = await chrome.storage.session.get({ syncInfo: null, synced: {} }); return { on: !syncOff, info: syncInfo, n: Object.keys(synced).length }; }
       case 'clearMarkers': await setState({ markers: [] }); return { ok: true };
