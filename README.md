@@ -1,6 +1,6 @@
 # editz.fun: what the extension can and can't do
 
-This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.17**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
+This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.18**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
 
 It is here to be read, not installed. The video editor and the export code are not published, so this is not a working extension.
 
