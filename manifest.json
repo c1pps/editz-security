@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "editz.fun",
   "short_name": "editz",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "description": "Records your Terminal, Axiom or GMGN tab and turns your memecoin trades, real or Blanks paper, into ready-to-post highlight edits.",
   "icons": {
     "16": "icons/editz-icon-16.png",
