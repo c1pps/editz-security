@@ -1,6 +1,6 @@
 # editz.fun: what the extension can and can't do
 
-This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.22**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
+This repo publishes the parts of the [editz.fun](https://editz.fun) Chrome extension that touch your trading tabs, your recordings and the network, so you can check them yourself. They are the exact files shipped in version **0.9.23**. Their SHA-256 hashes are in [HASHES.txt](HASHES.txt).
 
 It is here to be read, not installed. The video editor and the export code are not published, so this is not a working extension.
 
@@ -24,6 +24,7 @@ It is here to be read, not installed. The video editor and the export code are n
 | `scripting` | Load `content.js` into a trading tab that was already open when you start recording. |
 | `identity` | The "Continue with Google" sign-in. |
 | Host permissions: `padre.gg`, `axiom.trade`, `gmgn.ai` (and their subdomains) | Read the trades on those three sites only. |
+| `externally_connectable`: `https://editz.fun/*` only | The "Open in the editor" button of your saved edits on editz.fun/account. That page can only ask the version (`ping`) or open the editor on one of your saved edits (`openEdit` with its id); any other site is refused. See `onMessageExternal` in `background.js`. |
 
 ## Files
 

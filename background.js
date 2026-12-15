@@ -56,6 +56,18 @@ function siteOf(url = '') {
   return 'Tab';
 }
 
+// editz.fun/account -> "Open" on a saved edit: the page asks the extension to open the editor on that edit.
+// Only editz.fun itself can ask (manifest externally_connectable + origin check), and only this: open the editor on an edit id.
+if (chrome.runtime.onMessageExternal) chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
+  if (!sender || sender.origin !== 'https://editz.fun') return;
+  if (msg && msg.cmd === 'ping') { reply({ ok: true, version: chrome.runtime.getManifest().version }); return; }
+  if (msg && msg.cmd === 'openEdit' && typeof msg.id === 'string' && /^[0-9a-f-]{36}$/i.test(msg.id)) {
+    chrome.tabs.create({ url: chrome.runtime.getURL('editor.html?project=' + msg.id) }).then(() => reply({ ok: true }), () => reply({ ok: false }));
+    return true;
+  }
+  reply({ ok: false });
+});
+
 let markerQ = Promise.resolve();
 function addMarker(m) { const p = markerQ.then(() => addMarker1(m)); markerQ = p.catch(() => {}); p.then(() => scheduleSync(), () => {}); return p; }
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
