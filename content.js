@@ -197,7 +197,15 @@
       const L0 = BL.last;
       if (L0 && now - BL.navT > 600) {   // right after changing coin Blanks flips between old and new numbers: not trades
         const dInv = f.inv - L0.inv, dOut = f.out - L0.out;
-        const bought = dOut < -1e-6 && f.inv > 0 ? f.inv : dInv > 1e-6 ? dInv : 0;
+        // Blanks can redo its totals in one go: Invested AND Sold jump together with no buy waiting for that amount (seen 16/12:
+        // closing a position added the coin's earlier position back in, 0.4 -> 0.8 invested, 0.358 -> 0.797 sold). That jump is
+        // not a trade: the sells waiting get what was left in the position (Remaining, in SOL, just before), never the jump.
+        const recalc = dInv > 1e-6 && dOut > 1e-6 && !BL.q.some(k => k.side === 'buy' && !k.foot && !k.failed && k.sol != null && now - k.t < 8000 && near(k.sol, dInv));
+        if (recalc) {
+          const w = BL.q.filter(k => k.side === 'sell' && !k.foot && !k.failed && now - k.t < 8000);
+          let lf = 1; w.forEach(k => { const x = lf * Math.min(100, k.pct ?? 100) / 100; lf -= x; k.foot = true; k.ok = true; k.solOut = L0.rest > 0 ? L0.rest * x : null; });
+        }
+        const bought = recalc ? 0 : dOut < -1e-6 && f.inv > 0 ? f.inv : dInv > 1e-6 ? dInv : 0;
         if (bought) {
           const w = BL.q.filter(k => k.side === 'buy' && !k.foot && !k.failed && k.sol != null && now - k.t < 8000 && k.t < now - 5);
           const one = w.find(k => near(k.sol, bought));
@@ -208,7 +216,7 @@
           }
           if (!done) BL.orph.push({ kind: 'foot', side: 'buy', amt: bought, t: now });
         }
-        if (dOut > 1e-6) {   // the oldest waiting sells: as many as this amount explains, the SOL split by their % of what was left
+        if (dOut > 1e-6 && !recalc) {   // the oldest waiting sells: as many as this amount explains, the SOL split by their % of what was left
           const w = BL.q.filter(k => k.side === 'sell' && !k.foot && !k.failed && now - k.t < 8000);
           if (w.length) {
             let left = L0.rest, n = 1, best = Infinity, cum = 0;
