@@ -54,14 +54,25 @@
     const t = extra.t || Date.now(); delete extra.t;
     // the coin now (not in a second: you may have switched coin by then)
     const token0 = extra.token || tokenName(), mint = extra.mint || coinKey(), nameFn = extra.nameFn, site = !!extra.site; delete extra.token; delete extra.mint; delete extra.nameFn; delete extra.site;
-    // wait a beat so the position box shows the new numbers, then send the trade with a snapshot of it
-    setTimeout(() => {
-      const L = layout();
-      if (site && L.siteBox) L.pos = L.siteBox;   // a real trade: the site's own box, not the Blanks footer
-      const token = (nameFn && nameFn()) || token0;
-      try { chrome.runtime.sendMessage({ cmd: 'trade', trade: { side, t, token, mint, ...extra, pos: L.pos ? L.pos.vals : null, layout: L } }); } catch (e) {}
-    }, 900);
+    // wait a beat so the position box shows the new numbers, then send the trade with a snapshot of it.
+    // If the page goes away first (you open another coin right after your sell: bug 17/12 00:59, the 100 % sell was lost),
+    // it is sent at once, with the box as it is.
+    const go = () => {
+      if (!outbox.has(go)) return; outbox.delete(go);
+      let L = null; try { L = layout(); } catch (e) {}
+      if (L && site && L.siteBox) L.pos = L.siteBox;   // a real trade: the site's own box, not the Blanks footer
+      let token = token0; try { token = (nameFn && nameFn()) || token0; } catch (e) {}
+      try { chrome.runtime.sendMessage({ cmd: 'trade', trade: { side, t, token, mint, ...extra, pos: L && L.pos ? L.pos.vals : null, layout: L } }); } catch (e) {}
+    };
+    outbox.add(go); setTimeout(go, 900);
   }
+  // trades confirmed but not sent yet go out now when the page is left (a new coin opened, the tab reloaded or closed)
+  const outbox = new Set();
+  const leaving = () => {
+    try { if (typeof blanksTick === 'function') { blanksTick(); for (const k of BL.q) if (!k.sent && k.ok && !k.failed) blanksSend(k); } } catch (e) {}
+    for (const go of [...outbox]) go();
+  };
+  addEventListener('pagehide', leaving, true); addEventListener('beforeunload', leaving, true);
 
   // the coin's real picture (sharp, full size) for the edit's opening, fetched once per picture.
   // Works when the image host allows it (most token image hosts do); otherwise the edit uses the icon from the recording.
