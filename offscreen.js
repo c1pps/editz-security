@@ -38,7 +38,7 @@ function cut(now = false) {
   return lastSave;
 }
 
-async function start(streamId, keep, w, h) {
+async function start(streamId, keep, w, h, cont) {
   keepMs = keep || keepMs; size = { w, h };
   const dims = w && h ? { minWidth: w, maxWidth: w, minHeight: h, maxHeight: h } : { maxWidth: 2560, maxHeight: 1440 };
   // exact size first; if the machine refuses it, fall back to looser settings rather than not recording at all
@@ -59,7 +59,8 @@ async function start(streamId, keep, w, h) {
   // capturing a tab mutes it for you: play its sound back once, so you still hear Terminal / Blanks while recording
   try { if (audioCtx) audioCtx.close(); audioCtx = new AudioContext(); audioCtx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(audioCtx.destination); } catch (e) { audioCtx = null; }
   stream.getVideoTracks()[0].addEventListener('ended', () => { stop(); chrome.runtime.sendMessage({ cmd: 'recError' }); });
-  await clearAll();
+  // going on with the last recording (same tab, stopped less than 10 min ago): keep it, only drop what is too old
+  if (cont) await prune(keepMs); else await clearAll();
   running = true; startSegment();
 }
 
@@ -71,7 +72,7 @@ function stop() {
 
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
   if (msg.to !== 'offscreen') return;
-  if (msg.cmd === 'start') { start(msg.streamId, msg.keepMs, msg.w, msg.h).then(() => reply({ ok: true }), e => reply({ ok: false, error: String(e?.message || e) })); return true; }
+  if (msg.cmd === 'start') { start(msg.streamId, msg.keepMs, msg.w, msg.h, !!msg.keep).then(() => reply({ ok: true }), e => reply({ ok: false, error: String(e?.message || e) })); return true; }
   if (msg.cmd === 'stop') { stop(); reply({ ok: true }); }
   if (msg.cmd === 'flush') { (running ? cut(true) : lastSave).then(() => reply({ ok: true }), () => reply({ ok: true })); return true; }
 });

@@ -1,10 +1,10 @@
-editz.fun 0.9.28 - SHA-256 of the published files (identical to the Chrome Web Store package; the store adds an update_url line to manifest.json)
+editz.fun 0.9.29 - SHA-256 of the published files (identical to the Chrome Web Store package; the store adds an update_url line to manifest.json)
 
-8a672120f4fe5c582bb553c5511e46704e1ef39bb3e8c108040600a2f1995d07  manifest.json
+912c544eddf317ad9963d19674d324b5222e96e9fe1a205cd19ce72035f55e55  manifest.json
 6af89c8632d0bd9eb8bb00b205ed3188f6811db14108234ca7aaf3f011c45966  content.js
-533f7c0de59d38f9fa2df24b6be935ce1d688b6ec92fa1eecfbdf08c246d55d3  background.js
+77d54a13856f86df2d5ec9f84584f5a8fd0479576f19856ffa4828d0e4ea4a48  background.js
 b09efb40fbcc43b2e82288436129907375b044671b4d0155bd491bb0620c05b0  offscreen.html
-62c2af4a06b4c7857868f850d02bd18cb54eda36ab70dc3f16ee3aaf384a7fca  offscreen.js
+e27660ac65c3089cd0e65baede46697a47b65f55d6f083ddc65f268279396e7f  offscreen.js
 4e43fd62a3a041aef420aa75de83f65f17a54d15d8ae15adcace04a3f3368c8a  lib/account.js
 f31ca282f5f7204b604c905bd12ecaaf91674636bfd8639548e0f5c109680b3b  lib/db.js
 80103e08f19e9ec2e11bb1e0c045b10c1016b8027e7959d3e78e4648ceeb1082  lib/cloud.js

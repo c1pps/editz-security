@@ -1,4 +1,5 @@
 import * as acct from './lib/account.js';
+import { allSegments } from './lib/db.js';
 // editz.fun service worker: owns recording state and the list of trade markers.
 const KEEP_MS = 10 * 60 * 1000; // rolling buffer: last 10 minutes
 
@@ -23,6 +24,17 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const t of await chrome.tabs.query({})) if (t.url && SITES.test(t.url)) ensureDetector(t.id);
 });
 
+// The last recording that stopped: { tabId, site, since, stoppedAt, why, w, h }. Starting again on the same tab within
+// 10 minutes CONTINUES it (its video and trades are kept). Before 0.9.29 every Start erased the buffer: a recording that
+// stopped (17/12, page refreshed) then Start again = the last minutes gone.
+async function lastRec() {
+  const { last } = await chrome.storage.session.get({ last: null });
+  if (!last || Date.now() - last.stoppedAt > KEEP_MS) return null;
+  let segs = []; try { segs = (await allSegments()).filter(g => g.end > Date.now() - KEEP_MS); } catch (e) {}
+  if (!segs.length) return null;
+  const { markers = [] } = await chrome.storage.session.get({ markers: [] });
+  return { ...last, from: segs[0].start, to: segs[segs.length - 1].end, trades: markers.filter(m => m.t >= segs[0].start - 2000).length };
+}
 async function start(tabId) {
   const { rec } = await state();
   if (rec) return { ok: true, rec };
@@ -30,22 +42,34 @@ async function start(tabId) {
   const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
   await ensureOffscreen();
   const tab = await chrome.tabs.get(tabId);
+  const last = await lastRec(), cont = !!(last && last.tabId === tabId && last.w && last.h);
   // capture at the tab's own shape (no black bars) and a size the editor can play smoothly
+  // (going on with the last recording: same size as before, so both parts fit together in the editor)
   let w = tab.width || 1920, h = tab.height || 1080; const k = Math.min(1, 2560 / w, 1440 / h);
   w = Math.round(w * k / 2) * 2; h = Math.round(h * k / 2) * 2;
-  const r = await chrome.runtime.sendMessage({ to: 'offscreen', cmd: 'start', streamId, keepMs: KEEP_MS, w, h });
+  if (cont) { w = last.w; h = last.h; }
+  const r = await chrome.runtime.sendMessage({ to: 'offscreen', cmd: 'start', streamId, keepMs: KEEP_MS, w, h, keep: cont });
   if (!r?.ok) return { ok: false, error: r?.error || 'Could not start recording' };
-  const recInfo = { tabId, since: Date.now(), site: siteOf(tab.url), title: tab.title };
-  try { clearTimeout(syncTimer); await syncTrades(); } catch (e) {}   // the last trades of the previous recording go to the account first
-  layouts = []; await setState({ rec: recInfo, markers: [], layouts: [], coins: [], synced: {} });
+  const recInfo = { tabId, since: cont ? Math.max(last.since, Date.now() - KEEP_MS) : Date.now(), site: siteOf(tab.url), title: tab.title, w, h, resumed: cont ? Date.now() : undefined };
+  if (cont) {
+    const cut = Date.now() - KEEP_MS - 60000, s0 = await chrome.storage.session.get({ markers: [], layouts: [], coins: [] });
+    layouts = s0.layouts.filter(L => !(L.t < cut));
+    await setState({ rec: recInfo, last: null, markers: s0.markers.filter(m => m.t >= cut), layouts });
+  } else {
+    try { clearTimeout(syncTimer); await syncTrades(); } catch (e) {}   // the last trades of the previous recording go to the account first
+    layouts = []; await setState({ rec: recInfo, last: null, markers: [], layouts: [], coins: [], synced: {} });
+  }
   chrome.action.setBadgeText({ text: 'REC' }); chrome.action.setBadgeBackgroundColor({ color: '#EF4444' });
-  return { ok: true, rec: recInfo };
+  return { ok: true, rec: recInfo, continued: cont };
 }
 
-async function stop() {
+async function stop(why = 'user') {
+  const { rec } = await state();
   try { await chrome.runtime.sendMessage({ to: 'offscreen', cmd: 'stop' }); } catch (e) {}
-  await setState({ rec: null });
-  chrome.action.setBadgeText({ text: '' });
+  await setState({ rec: null, last: rec ? { tabId: rec.tabId, site: rec.site, title: rec.title, since: rec.since, stoppedAt: Date.now(), why, w: rec.w, h: rec.h } : null });
+  // stopped by the browser, not by you: say it on the icon
+  if (why === 'ended') { chrome.action.setBadgeText({ text: 'OFF' }); chrome.action.setBadgeBackgroundColor({ color: '#F59E0B' }); }
+  else chrome.action.setBadgeText({ text: '' });
   return { ok: true };
 }
 
@@ -150,7 +174,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     switch (msg.cmd) {
       case 'start': return start(msg.tabId);
       case 'stop': return stop();
-      case 'state': return { ...(await state()), keepMs: KEEP_MS };
+      case 'state': { const st = await state(); return { ...st, keepMs: KEEP_MS, last: st.rec ? null : await lastRec() }; }
       case 'detector': { const tabId = msg.tabId ?? (await state()).rec?.tabId; if (tabId == null) return { ok: false }; return ensureDetector(tabId); }
       case 'trade': {
         const { rec } = await state();
@@ -195,7 +219,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if ((await state()).rec) { try { await chrome.runtime.sendMessage({ to: 'offscreen', cmd: 'flush' }); } catch (e) {} }
         await chrome.tabs.create({ url: 'editor.html' }); return { ok: true };
       }
-      case 'recError': await stop(); return { ok: true };
+      case 'recError': if ((await state()).rec) await stop('ended'); return { ok: true };
     }
   })().then(reply, e => reply({ ok: false, error: String(e?.message || e) }));
   return true;
@@ -206,4 +230,4 @@ chrome.commands.onCommand.addListener((c) => {
   if (c === 'mark-sell') addMarker({ side: 'sell', t: Date.now(), src: 'hotkey' });
 });
 
-chrome.tabs.onRemoved.addListener(async (id) => { const { rec } = await state(); if (rec && rec.tabId === id) stop(); });
+chrome.tabs.onRemoved.addListener(async (id) => { const { rec } = await state(); if (rec && rec.tabId === id) stop('closed'); });
