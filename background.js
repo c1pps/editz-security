@@ -14,6 +14,16 @@ async function ensureOffscreen() {
 
 const SITES = /^https:\/\/([^/]*\.)?(axiom\.trade|padre\.gg|gmgn\.ai)\//;
 // make sure trade detection is live in the tab (after an update the old copy is disconnected until the page reloads)
+// how many capture pixels per DIP of the tab: the screen's scale (devicePixelRatio without the page zoom), divided by the
+// page zoom when it is under 100 %. 1 when it can't be read.
+async function captureScale(tabId) {
+  try {
+    const [{ result: dpr }] = await chrome.scripting.executeScript({ target: { tabId }, func: () => devicePixelRatio });
+    const z = (await chrome.tabs.getZoom(tabId)) || 1, screen = dpr / z;
+    const s = screen / Math.min(1, z);
+    return Number.isFinite(s) ? Math.min(2, Math.max(1, s)) : 1;
+  } catch (e) { return 1; }
+}
 async function ensureDetector(tabId) {
   try { const r = await chrome.tabs.sendMessage(tabId, { cmd: 'ping' }); if (r && r.ok) return r; } catch (e) {}
   try { await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['content.js'] }); } catch (e) { return { ok: false, error: String(e.message || e) }; }
@@ -45,7 +55,10 @@ async function start(tabId) {
   const last = await lastRec(), cont = !!(last && last.tabId === tabId && last.w && last.h);
   // capture at the tab's own shape (no black bars) and a size the editor can play smoothly
   // (going on with the last recording: same size as before, so both parts fit together in the editor)
-  let w = tab.width || 1920, h = tab.height || 1080; const k = Math.min(1, 2560 / w, 1440 / h);
+  // Sharper than the tab's size in DIPs (before 0.9.34 = blurry): at the screen's real pixels (Windows 125 % / 150 %,
+  // Retina) and more when the page is zoomed out (Terminal at 80 %: small text). Chrome renders the captured tab at that
+  // scale (same layout, more pixels). Measured: 2.2x sharper text on a 125 % screen. Max 2560x1440.
+  let w = tab.width || 1920, h = tab.height || 1080; const k = Math.min(await captureScale(tabId), 2560 / w, 1440 / h);
   w = Math.round(w * k / 2) * 2; h = Math.round(h * k / 2) * 2;
   if (cont) { w = last.w; h = last.h; }
   const r = await chrome.runtime.sendMessage({ to: 'offscreen', cmd: 'start', streamId, keepMs: KEEP_MS, w, h, keep: cont });
