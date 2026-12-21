@@ -1,5 +1,5 @@
 import * as acct from './lib/account.js';
-import { allSegments } from './lib/db.js';
+import { allSegments, listProjects } from './lib/db.js';
 // editz.fun service worker: owns recording state and the list of trade markers.
 const KEEP_MS = 10 * 60 * 1000; // rolling buffer: last 10 minutes
 
@@ -93,11 +93,46 @@ function siteOf(url = '') {
   return 'Tab';
 }
 
-// editz.fun/account -> "Open" on a saved edit: the page asks the extension to open the editor on that edit.
-// Only editz.fun itself can ask (manifest externally_connectable + origin check), and only this: open the editor on an edit id.
+// Which of these trades (ids sent by editz.fun/account = the trade ids of this extension) still have their video on this
+// computer: 'live' = in the recording buffer (last 10 min), 'saved:<edit id>' = in an edit saved here. Nothing else is read.
+const CID = /^[A-Za-z0-9._:-]{1,80}$/;
+export async function videoFor(cids, src = { segs: () => allSegments(), projects: () => listProjects(), markers: async () => (await chrome.storage.session.get({ markers: [] })).markers }) {
+  const want = new Set(cids), out = {};
+  const covered = (t, list) => (list || []).some(g => g.start - 1500 <= t && g.end + 500 >= t);
+  let segs = [], markers = [], projects = [];
+  try { segs = (await src.segs()).map(g => ({ start: g.start, end: g.end })); } catch (e) {}
+  try { markers = await src.markers(); } catch (e) {}
+  for (const m of markers || []) if (m && m.id && want.has(m.id) && covered(m.t, segs)) out[m.id] = 'live';
+  if (cids.some(c => !out[c])) {
+    try { projects = await src.projects(); } catch (e) {}
+    for (const p of projects || []) for (const m of p.markers || []) if (m && m.id && want.has(m.id) && !out[m.id] && covered(m.t, p.segs)) out[m.id] = 'saved:' + p.id;
+  }
+  return out;
+}
+// editz.fun/account -> "Open" on a saved edit, or "Edit" on plays of the trade history: the page asks the extension to open
+// the editor. Only editz.fun itself can ask (manifest externally_connectable + origin check), and only this: the version,
+// which of its trades still have their video here, open the editor on an edit id or on trades that have their video.
 if (chrome.runtime.onMessageExternal) chrome.runtime.onMessageExternal.addListener((msg, sender, reply) => {
   if (!sender || sender.origin !== 'https://editz.fun') return;
   if (msg && msg.cmd === 'ping') { reply({ ok: true, version: chrome.runtime.getManifest().version }); return; }
+  const cids = msg && Array.isArray(msg.cids) && msg.cids.length && msg.cids.length <= 400 && msg.cids.every(c => typeof c === 'string' && CID.test(c)) ? msg.cids : null;
+  if (msg && msg.cmd === 'canEdit' && cids) { videoFor(cids).then(v => reply({ ok: true, video: v }), () => reply({ ok: false })); return true; }
+  if (msg && msg.cmd === 'editPlays' && cids) {
+    (async () => {
+      if ((await state()).rec) { try { await chrome.runtime.sendMessage({ to: 'offscreen', cmd: 'flush' }); } catch (e) {} }   // the last seconds on disk
+      const v = await videoFor(cids), live = cids.filter(c => v[c] === 'live');
+      let url = null, n = 0;
+      if (live.length) { url = 'editor.html?pick=' + encodeURIComponent(live.join(',')); n = live.length; }
+      else {   // no live video: the saved edit that holds the most of these trades
+        const by = {}; for (const c of cids) if (v[c]) (by[v[c].slice(6)] = by[v[c].slice(6)] || []).push(c);
+        const best = Object.keys(by).sort((a, b) => by[b].length - by[a].length)[0];
+        if (best) { url = 'editor.html?project=' + encodeURIComponent(best) + '&pick=' + encodeURIComponent(by[best].join(',')); n = by[best].length; }
+      }
+      if (!url) return { ok: false, reason: 'novideo' };
+      await chrome.tabs.create({ url: chrome.runtime.getURL(url) }); return { ok: true, trades: n, from: live.length ? 'live' : 'saved' };
+    })().then(reply, () => reply({ ok: false }));
+    return true;
+  }
   if (msg && msg.cmd === 'openEdit' && typeof msg.id === 'string' && /^[0-9a-f-]{36}$/i.test(msg.id)) {
     chrome.tabs.create({ url: chrome.runtime.getURL('editor.html?project=' + msg.id) }).then(() => reply({ ok: true }), () => reply({ ok: false }));
     return true;
@@ -223,6 +258,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const { syncOff } = await chrome.storage.local.get('syncOff'); if (syncOff) return { on: false, reason: 'off' };
         const a = await acct.session(); if (!a) return { on: false, reason: 'signin' };
         return { on: true, url: acct.SUPA, key: acct.KEY, token: a.access_token };
+      }
+      // your account name and logo (set on editz.fun/account), for the editor's Branding: extension pages only
+      case 'profile:get': {
+        if (!sender.url || !sender.url.startsWith(chrome.runtime.getURL(''))) return { ok: false, reason: 'origin' };
+        const a = await acct.session(); if (!a) return { ok: false, reason: 'signin' };
+        try {
+          const r = await fetch(acct.SUPA + '/rest/v1/rpc/my_profile', { method: 'POST', headers: { apikey: acct.KEY, Authorization: 'Bearer ' + a.access_token, 'Content-Type': 'application/json' }, body: '{}' });
+          const j = await r.json().catch(() => null);
+          return r.ok && j && j.ok ? { ok: true, name: j.name || null, logo: typeof j.logo === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(j.logo) ? j.logo : null } : { ok: false };
+        } catch (e) { return { ok: false }; }
       }
       case 'sync:set': await chrome.storage.local.set({ syncOff: !msg.on }); if (msg.on) scheduleSync(300); return { ok: true };
       case 'sync:info': { const { syncOff } = await chrome.storage.local.get('syncOff'); const { syncInfo = null, synced = {} } = await chrome.storage.session.get({ syncInfo: null, synced: {} }); return { on: !syncOff, info: syncInfo, n: Object.keys(synced).length }; }
